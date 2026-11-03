@@ -30,3 +30,6 @@ _private/
 
 # 过程性文档（实现笔记 / 开发日记）—— 只留本地，不进公开仓库
 docs/implementation-notes.md
+
+# 本地备份（plugin 目录快照，几十 MB，别进仓库）
+.bak/
