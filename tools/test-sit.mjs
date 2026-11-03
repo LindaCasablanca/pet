@@ -389,3 +389,47 @@ test('进程隔了三天才起来 → 不认那段陈旧计时（否则会记 43
   assert.equal(sit.status().sitMinutes, 0); // 从现在重新算
   assert.equal(sit.status().phase, 'idle');
 });
+
+// ---------------------------------------------------------------------------
+// 菜单：手动「试一下提醒」/ 改配置（右键「久坐提醒」子菜单走的就是这两条）
+// ---------------------------------------------------------------------------
+
+test('「现在试一下提醒」不必等满 45 分钟，且不落盘（她只是在看面板长什么样）', () => {
+  const { sit, runMin, readLog } = makeTracker();
+  runMin(12); // 只坐了 12 分钟
+  const out = sit.action('remind-now');
+  assert.equal(out.ok, true);
+  assert.equal(sit.status().phase, 'remind');
+  // 面板上的「坐了 N 分钟」必须还是真话，不能因为"手动触发"就归零或凑成 45
+  assert.equal(sit.status().sitMinutes, 12);
+  assert.equal(readLog().length, 0); // 没起身，不该有记录
+});
+
+test('关掉久坐提醒之后，「现在试一下提醒」不再生效（免得关了还弹）', () => {
+  const { sit } = makeTracker();
+  sit.configure({ enabled: false });
+  const out = sit.action('remind-now');
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, 'disabled');
+  assert.equal(sit.status().phase, 'idle');
+});
+
+test('改间隔 → 重新计时（改完不能立刻弹，那会像 bug）', () => {
+  const { sit, runMin } = makeTracker();
+  runMin(40); // 按 45 分钟算，还差 5 分钟
+  sit.configure({ intervalMin: 30 }); // 改成 30 —— 若沿用旧起点，下一拍立刻提醒
+  assert.equal(sit.status().sitMinutes, 0); // 从现在重新算
+  assert.equal(sit.status().intervalMin, 30);
+  for (let i = 0; i < 20; i++) sit.tick(); // 走 10 分钟：30 分钟的间隔还没到
+  assert.equal(sit.status().phase, 'idle');
+});
+
+test('关闭久坐提醒时，正在坐的这一段会被如实结掉（不是凭空消失）', () => {
+  const { sit, runMin, readLog } = makeTracker();
+  runMin(50);
+  sit.configure({ enabled: false });
+  const rows = readLog();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].end, 'reset');
+  assert.equal(rows[0].sitMin, 50);
+});
