@@ -48,6 +48,12 @@ const JOBS = [
     must: ['该起来动一动了'],
   },
   {
+    id: 'sit-menu',
+    start: ['// [hermes 改造:sit-menu] 久坐提醒：设置入口'],
+    end: 'const tree = tools.concat(S.buildMenuTree(this.animations));',
+    must: ['静音 4 小时'],
+  },
+  {
     id: 'menu-quit',
     // 旧写法：还带着原生那一行「碎碎念」；新写法：以 marker 注释开头
     start: ["    tools.push(\n      { label: '碎碎念', action: 'whisper' },", '    // [hermes 改造:menu-quit]'],
