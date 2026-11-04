@@ -46,19 +46,45 @@ const JOBS = [
     start: ['/* [hermes 改造:sit-panel] 久坐面板：'],
     end: 'async function postAction(baseUrl, body) {',
     // 一轮轮攒下来的特征串都留着：哪个版本在跑都认得出来「这段是哪一代」
-    must: ['该起来动一动了', '重新计时', '不站了', 'dismiss'],
+    must: ['该起来动一动了', '重新计时', '不站了', 'dismiss', 'function mountSitInput(opts)'],
+  },
+  {
+    id: 'sit-exports',
+    // 新加的东西必须挂到 exports，否则 window.PetShared 上取不到。
+    // ⚠ end 只能是 next 的**尾行**，所以 mountSitInput 挂在 mountSitPanel **前面** ——
+    //   「新加一行在最后」那种写法会让 end 在旧产物里根本不存在（脚本找不到边界）。
+    start: ['// [hermes 改造:sit-exports]'],
+    end: 'exports.mountSitPanel = mountSitPanel',
+    must: ['exports.mountSitInput = mountSitInput'],
+  },
+  {
+    id: 'sit-sprite',
+    // 旧段落从 marker 到 inputBusy 的收尾；end 取最后两行（含函数闭合括号），全文件唯一
+    start: ['// [hermes 改造:sit-sprite] 久坐面板：开/关 + 按钮动作。'],
+    end: '    return this.dragState.active || this.menuOpen || this.chatOpen || this.sitOpen;\n  }',
+    must: ['showSitInput', 'onSitInputOk', 'this.sitInputOpen'],
   },
   {
     id: 'sit-menu',
     start: ['// [hermes 改造:sit-menu] 久坐提醒：设置入口'],
     end: 'const tree = tools.concat(S.buildMenuTree(this.animations));',
-    must: ['静音 4 小时'],
+    must: ['连续坐多久就提醒你', '每次站起来要待多久', '安静多久再提醒'],
+    mustNot: ["label: '静音 4 小时'"],
+  },
+  {
+    id: 'sit-menu-action',
+    // ⚠ start 必须带上 `onMenuAction` 那两行：next 是从函数签名开始写的，
+    //   只从 marker 注释切会让「函数开头」被整段插到旧函数体里面（语法立刻炸：Unexpected token '{'）。
+    start: ['  onMenuAction(leaf) {\n    this.closeMenu();\n    // [hermes 改造:sit-menu-action]'],
+    // 新段落在 sit-config 分支**前面**插了 sit-input 一段，所以尾巴那四行一个字都不用改
+    end: '        if (typeof pollStateNow === \'function\') pollStateNow();\n      });\n      return;\n    }',
+    must: ["leaf.action === 'sit-input'", 'this.showSitInput('],
   },
   {
     id: 'sit-css',
     start: ['/* [hermes 改造:sit-css] 久坐面板：'],
     end: '/* 配置错误提示（大声报错，不做静默兜底）：配置缺失/非法时显示，每 5s 自动重试 */',
-    must: ['.dsh-pet-sit-btns.is-sub'],
+    must: ['.dsh-pet-sit-btns.is-sub', '.dsh-pet-sitinput-box'],
   },
   {
     id: 'menu-quit',
@@ -133,7 +159,21 @@ for (const job of JOBS) {
   }
   // 从 start 之后找 end：命中位置 + 它的长度就是旧段落的**结尾**（end 属于旧段落，不是它的邻居）
   const k = i >= 0 ? src.indexOf(job.end, i + 1) : -1;
-  const j = k >= 0 ? k + job.end.length : -1;
+  let j = k >= 0 ? k + job.end.length : -1;
+  // ---- 边界对齐到整行 ----
+  // start 前面若只有空白，就从**行首**算起：否则旧段落那点儿残留缩进会跟 next 的缩进叠在一起
+  // （实测 sit-menu 那行因此攒出 12 个空格，纯难看，但看着像"补丁打歪了"，还是对齐掉）。
+  if (i >= 0) {
+    let ls = i;
+    while (ls > 0 && src[ls - 1] !== '\n') ls -= 1;
+    if (!src.slice(ls, i).trim()) i = ls;
+  }
+  // end 后面若只剩空白到行尾，就把这段空白一起换掉，不留尾随空格
+  if (j >= 0) {
+    let le = j;
+    while (le < src.length && src[le] !== '\n') le += 1;
+    if (!src.slice(j, le).trim()) j = le;
+  }
   if (i < 0 || j < 0) {
     console.error(`[!!] ${job.id}：认不出边界（start=${i >= 0} end=${j >= 0}）—— 上游可能改过这段，别硬替换`);
     bad += 1;

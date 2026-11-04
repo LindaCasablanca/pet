@@ -178,6 +178,17 @@ test('静音期间不计时；解除后从 0 开始（不会说"你坐了 2 小�
   assert.equal(sit.status().phase, 'idle');
 });
 
+test('填过的静音时长会被记住（下次打开预填的是上次那个数）', () => {
+  const { sit, step } = makeTracker();
+  step();
+  assert.equal(sit.status().muteMin, 120); // 默认 2 小时
+  sit.action('mute', { min: 37 });
+  assert.equal(sit.status().muteMin, 37);
+  sit.action('unmute');
+  // 取消静音不该把「上次填的数」一起清掉 —— 清掉就等于每次都回到 2 小时
+  assert.equal(sit.status().muteMin, 37);
+});
+
 test('关掉开关 → 完全不计时', () => {
   const { sit, step } = makeTracker();
   sit.configure({ enabled: false });
