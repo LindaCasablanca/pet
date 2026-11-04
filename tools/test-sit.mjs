@@ -370,15 +370,25 @@ test('跨午夜起身 → date 记在本地日期，不是 UTC', () => {
   for (let i = 0; i < 80; i++) {
     clock += TICK;
     sit.tick();
-  } // 走 40 分钟 → 本地 11-04 00:10
+  } // 走 40 分钟 → 本地 11-04 00:10（中途 00:00 那拍会因跨天先归零）
   sit.action('stood');
 
-  const r = JSON.parse(fs.readFileSync(logFile, 'utf8').trim());
-  assert.equal(r.date, '2026-11-04'); // 结束那天（本地）
-  assert.equal(r.sitStart.slice(0, 10), '2026-11-03'); // 起点在昨天
+  const rows = fs
+    .readFileSync(logFile, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+  // 跨天归零之后：第 1 行是"跨天结段"，第 2 行才是她真的起身
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].end, 'overnight');
+  assert.equal(rows[0].date, '2026-11-04'); // 结束那天（本地）
+  assert.equal(rows[0].sitStart.slice(0, 10), '2026-11-03'); // 起点在昨天
+  assert.equal(rows[1].end, 'stood');
+  assert.equal(rows[1].date, '2026-11-04');
+  assert.equal(rows[1].sitStart.slice(0, 10), '2026-11-04'); // 新段从零点后起算
   // 对照：用 toISOString() 会得到 UTC 的 11-03，跟 date 对不上 —— 这条断言就是防它回归
   const offsetMin = -new Date(clock).getTimezoneOffset();
-  if (offsetMin !== 0) assert.notEqual(new Date(clock).toISOString().slice(0, 10), r.date);
+  if (offsetMin !== 0) assert.notEqual(new Date(clock).toISOString().slice(0, 10), rows[0].date);
 });
 
 test('进程隔了三天才起来 → 不认那段陈旧计时（否则会记 4320 分钟）', () => {
@@ -432,4 +442,94 @@ test('关闭久坐提醒时，正在坐的这一段会被如实结掉（不是�
   assert.equal(rows.length, 1);
   assert.equal(rows[0].end, 'reset');
   assert.equal(rows[0].sitMin, 50);
+});
+
+// ---------------------------------------------------------------------------
+// 面板第二行：重新计时 / 不站了 / 人不在的兜底（2026-11-04）
+// ---------------------------------------------------------------------------
+
+test('「不站了」：面板关掉、这段继续累计、过一整个间隔再提（不落盘）', () => {
+  const { sit, runMin, runUntilEvent, readLog } = makeTracker();
+  runMin(46); // 坐满，进了 remind
+  assert.equal(sit.status().phase, 'remind');
+  const out = sit.action('dismiss');
+  assert.equal(out.ok, true);
+  assert.equal(sit.status().phase, 'idle');
+  // 人还在椅子上，没有"起身"这个事实 —— 落了盘就是编造记录
+  assert.equal(readLog().length, 0);
+  // 再过 44 分钟还不该提（dismiss 之后要满一整个 intervalMin）
+  runMin(44);
+  assert.equal(sit.status().phase, 'idle');
+  // 再走到第 45 分钟，才重新提醒（"不站了"≠关掉，只是把追问推后一个整间隔）
+  const r = runUntilEvent(3);
+  assert.equal(r.event, 'remind');
+  // 累计时长没有清零 —— 这才叫"这段继续"
+  assert.ok(sit.status().sitMinutes >= 90, '「不站了」不该重置累计时长，实际 ' + sit.status().sitMinutes);
+});
+
+test('「重新计时」：结掉这段 + 从现在重算（和「不站了」的区别就在这里）', () => {
+  const { sit, runMin, readLog } = makeTracker();
+  runMin(46);
+  const out = sit.action('reset');
+  assert.equal(out.ok, true);
+  assert.equal(sit.status().sitMinutes, 0); // 清零了
+  const rows = readLog();
+  assert.equal(rows.length, 1); // 结段落盘
+  assert.equal(rows[0].end, 'reset');
+  assert.equal(rows[0].sitMin, 46);
+});
+
+test('跨天归零：电脑整夜开着也不会记成 16 小时', () => {
+  const dir = tmpDir('overnight-');
+  const logFile = path.join(dir, 'l.jsonl');
+  // 本地 11-03 23:30 坐下
+  let clock = new Date(2026, 10, 3, 23, 30, 0).getTime();
+  const sit = createSitTracker({
+    file: path.join(dir, 's.json'),
+    logFile,
+    now: () => clock,
+    log: () => {},
+  });
+  // 按真实节奏走 50 分钟 → 跨到 11-04 00:20（中途 00:00 那拍触发归零）
+  for (let i = 0; i < 100; i++) {
+    clock += TICK;
+    sit.tick();
+  }
+  const rows = fs
+    .readFileSync(logFile, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].end, 'overnight');
+  assert.equal(rows[0].date, '2026-11-04'); // 结束在第二天
+  assert.equal(rows[0].sitStart.slice(0, 10), '2026-11-03'); // 起点在昨天
+  assert.ok(rows[0].sitMin <= 50, '跨天那段最多记到零点，实际 ' + rows[0].sitMin);
+  // 归零之后从零点附近重新算，不会顶着 50 分钟继续涨
+  assert.ok(sit.status().sitMinutes <= 21, '归零后应重新累计，实际 ' + sit.status().sitMinutes);
+});
+
+test('提醒后 2 小时没人理 → 按「人不在」结段，sitMin 记到提醒那一刻（不是 2 小时后）', () => {
+  const { sit, runMin, readLog } = makeTracker();
+  runMin(46); // 坐满 45 分左右进入提醒
+  assert.equal(sit.status().phase, 'remind');
+  // 之后完全没人点，机器也没休眠（每 30 秒一拍，心跳不断）
+  runMin(130); // 又过了约 130 分钟
+  const rows = readLog();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].end, 'away');
+  assert.ok(rows[0].sitMin <= 50, '只该记到提醒那一刻，实际 ' + rows[0].sitMin);
+  // 归零，不再顶着「坐了 176 分钟」挂着。
+  // 注意归零之后会继续累计（从"人不在"那一刻重新算到测试结束，约 11 分钟），
+  // 所以这里断言的是"明显小于 130"，不是"等于 0"。
+  assert.equal(sit.status().phase, 'idle');
+  assert.ok(sit.status().sitMinutes < 20, '还是 ' + sit.status().sitMinutes);
+});
+
+test('2 小时兜底只在提醒态生效：正常坐着不会被误判成人不在', () => {
+  const { sit, runMin } = makeTracker();
+  sit.configure({ intervalMin: 240 }); // 间隔调到 4 小时，期间不会有提醒
+  runMin(150); // 连续坐 2.5 小时，但没有提醒在等人点
+  assert.equal(sit.status().phase, 'idle');
+  assert.equal(sit.status().sitMinutes, 150); // 老老实实累计，没被"人不在"截断
 });

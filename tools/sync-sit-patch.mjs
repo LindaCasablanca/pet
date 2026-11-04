@@ -45,13 +45,20 @@ const JOBS = [
     id: 'sit-panel',
     start: ['/* [hermes 改造:sit-panel] 久坐面板：'],
     end: 'async function postAction(baseUrl, body) {',
-    must: ['该起来动一动了'],
+    // 一轮轮攒下来的特征串都留着：哪个版本在跑都认得出来「这段是哪一代」
+    must: ['该起来动一动了', '重新计时', '不站了', 'dismiss'],
   },
   {
     id: 'sit-menu',
     start: ['// [hermes 改造:sit-menu] 久坐提醒：设置入口'],
     end: 'const tree = tools.concat(S.buildMenuTree(this.animations));',
     must: ['静音 4 小时'],
+  },
+  {
+    id: 'sit-css',
+    start: ['/* [hermes 改造:sit-css] 久坐面板：'],
+    end: '/* 配置错误提示（大声报错，不做静默兜底）：配置缺失/非法时显示，每 5s 自动重试 */',
+    must: ['.dsh-pet-sit-btns.is-sub'],
   },
   {
     id: 'menu-quit',
@@ -146,7 +153,9 @@ for (const job of JOBS) {
     bad += 1;
     continue;
   }
-  const badSyntax = syntaxError(out, file);
+  // 语法校验只对 .js 有意义：index.html / config.jsonc 本身不是 JS，
+  // 拿 vm.compileFunction 去编 HTML 必然报 "Unexpected token '<'"（不是产物坏了）。
+  const badSyntax = /\.js$/.test(file) ? syntaxError(out, file) : null;
   if (badSyntax) {
     console.error(`[!!] ${job.id}：语法校验失败，未写盘：${String(badSyntax.message || badSyntax)}`);
     bad += 1;
@@ -163,7 +172,8 @@ for (const job of JOBS) {
   fs.writeFileSync(file, out);
   console.log(
     `[已同步] ${job.id}（${rel}）${out.length - src.length >= 0 ? '+' : ''}${out.length - src.length} 字符，` +
-      `备份 ${path.basename(bak)}，语法校验通过`,
+      `备份 ${path.basename(bak)}，` +
+      (/\.js$/.test(file) ? '语法校验通过' : '非 JS 文件（跳过 JS 语法校验）'),
   );
 }
 
