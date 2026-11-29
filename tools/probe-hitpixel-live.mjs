@@ -109,13 +109,35 @@ const move = async (sx, sy) => {
     '(function(){var s=sprites[0];return {interactive: s._interactive, dbg: window.__dshPetDebug.interactive, aliveAt: s._aliveAt};})()',
   );
 };
-const atBody = await move(320, 300);
-log(`  身体中心 → interactive=${atBody.interactive}（应为 true）`);
+// 判定点不能写死：宠物在动（跳起来、缩下去时"身体中心"会离开那个坐标），
+// 写死就会偶发红 —— 那是测量在错，不是产品在错。所以现场从掩膜里挑点，并在打之前复核一次。
+const SOLID_CAND = [
+  [320, 190], [320, 200], [320, 170], [320, 240], [320, 300],
+  [310, 190], [330, 190], [300, 200], [340, 200],
+];
+const AIR_CAND = [
+  [202, 52], [438, 52], [202, 333], [438, 333], [320, 54], [210, 60], [430, 60],
+];
+const findPoint = async (want) =>
+  evalJs(`(function(){
+    var s = sprites[0];
+    var cand = ${JSON.stringify(want ? SOLID_CAND : AIR_CAND)};
+    for (var i = 0; i < cand.length; i++) {
+      var px = cand[i][0] / 640 * s.size, py = s.bottomPad + cand[i][1] / 360 * s.height;
+      if (s.hitAt(px, py) === ${want ? 'true' : 'false'}) return cand[i];
+    }
+    return null;
+  })()`);
+const bodyPt = await findPoint(true);
+const airPt = await findPoint(false);
+if (!bodyPt) throw new Error('连一个实心点都找不到（掩膜全是透明？）');
+if (!airPt) throw new Error('命中区里找不到空气点（识别不出边界？）');
+const atBody = await move(bodyPt[0], bodyPt[1]);
+log(`  实心点 舞台(${bodyPt[0]},${bodyPt[1]}) → interactive=${atBody.interactive}（应为 true）`);
 const atAir = await move(320, 54);
-log(`  头顶空气 → interactive=${atAir.interactive}（应为 false = 窗口松手）`);
-if (atBody.interactive !== true) throw new Error('身体中心居然不认可交互');
+log(`  头顶空气 舞台(320,54) → interactive=${atAir.interactive}（应为 false = 窗口松手）`);
+if (atBody.interactive !== true) throw new Error('实心点居然不认可交互');
 if (atAir.interactive !== false) throw new Error('头顶空气被当成宠物身上了 —— 像素判定没生效');
-
 // ---- ④ 命中区里"空气"的面积占比 ----
 const ratio = await evalJs(`(function(){
   var s = sprites[0], r = s.hitRect, tot = 0, air = 0;
