@@ -106,9 +106,13 @@ try {
 
   log('\n=== 收尾：面板关掉、busy 回到 false ===');
   await post({ action: 'dismiss' });
-  await sleep(900);
+  // 面板是被 1s 一次的 /state 轮询收掉的，900ms 会卡在边界上偶发红（这次就红了一次）
+  await sleep(1800);
   const dEnd = await debug();
-  log(`  inputBusy=${dEnd.busy}  面板还剩=${await evalJs(`document.querySelectorAll('.dsh-pet-sit').length`)}`);
+  const panelVisible = await evalJs(
+    `(function(){var p=document.querySelector('.dsh-pet-sit');return p ? getComputedStyle(p).display !== 'none' : false;})()`,
+  );
+  log(`  inputBusy=${dEnd.busy}  面板可见=${panelVisible}`);
   if (dEnd.busy === true) throw new Error('面板关了 busy 还是 true');
   log(`  （提醒前 phase=${beforePhase || '?'}，现在按"不站了"处理，不落盘）`);
 

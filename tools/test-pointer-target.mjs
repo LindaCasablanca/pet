@@ -73,3 +73,44 @@ test('⑤ 命中区落在窗口里、且不超出宠物 sprite 盒', () => {
   assert.ok(hit.right - hit.left < 200, `命中区宽 ${Math.round(hit.right - hit.left)} 太大`);
   assert.ok(hit.bottom - hit.top < 230, `命中区高 ${Math.round(hit.bottom - hit.top)} 太大`);
 });
+
+// ---- ⑥ 兜底通道与渲染端的分工：不许抢 ----
+//
+// 背景（2026-11-29）：「宠物头顶那片空气还是挡点击」。根因不是矩形算错，是**两条通道互相覆盖**：
+// 渲染端按像素判"这个点透明 → 穿透"，主进程那条 60ms 兜底轮询按矩形判"这个点在框里 → 不穿透"，
+// 每 60ms 用矩形把像素结论盖掉一次。下面四条把"谁说了算"钉死。
+
+test('⑥-a 渲染端刚说过话 → 兜底不许接管（哪怕光标在矩形里）', () => {
+  assert.equal(
+    PT.fallbackShouldAct({ cursorMoved: true, rendererSilentMs: 100, busy: false }),
+    false,
+    '渲染端 100ms 前刚判过，兜底插手中段就会用矩形覆盖像素结论',
+  );
+});
+
+test('⑥-b 渲染端没吭声 + 光标在动 → 兜底接管（鼠标钩子失效时靠它兜住）', () => {
+  assert.equal(PT.fallbackShouldAct({ cursorMoved: true, rendererSilentMs: 400, busy: false }), true);
+  // 从没吭声过（silentMs = now - 0 → 极大）也必须接管，否则钩子一坏宠物就完全点不动
+  assert.equal(PT.fallbackShouldAct({ cursorMoved: true, rendererSilentMs: 1e9, busy: false }), true);
+});
+
+test('⑥-c 光标停着不动 → 兜底不许接管（这条是像素判定能站住的关键）', () => {
+  // 光标停在宠物头顶那片空气里：渲染端说过一次"穿透"后就再也不发声了（值没变不发 IPC），
+  // 若兜底按"它沉默太久"接管，就会立刻把窗口翻回不穿透 —— 用户看到的就是"头顶照样点不到"
+  assert.equal(
+    PT.fallbackShouldAct({ cursorMoved: false, rendererSilentMs: 5000, busy: false }),
+    false,
+    '光标不动 = 没有新信息，不许拿旧矩形去覆盖渲染端已经做出的判定',
+  );
+});
+
+test('⑥-d busy（拖拽/菜单/弹窗/久坐面板）→ 一律立刻接管', () => {
+  for (const m of [true, false]) {
+    assert.equal(PT.fallbackShouldAct({ cursorMoved: m, rendererSilentMs: 0, busy: true }), true, 'busy 时兜底必须让窗口保持可交互');
+  }
+});
+
+test('⑥-e 阈值边界：正好等于容忍窗口就算接管', () => {
+  assert.equal(PT.fallbackShouldAct({ cursorMoved: true, rendererSilentMs: PT.RENDERER_SILENT_MS, busy: false }), true);
+  assert.equal(PT.fallbackShouldAct({ cursorMoved: true, rendererSilentMs: PT.RENDERER_SILENT_MS - 1, busy: false }), false);
+});
