@@ -37,7 +37,15 @@ if (!fs.existsSync(path.join(target, 'runtime', 'electron-helper'))) {
 
 /** JSONC 解析在 lib/jsonc.mjs（与 host.mjs、测试共用一份，别抄第二遍） */
 
-const HELPER_FILES = ['shared-core.js', 'sprite.js', 'main.js', 'events.js', 'renderer.js', 'preload.js'];
+const HELPER_FILES = [
+  'shared-core.js',
+  'sprite.js',
+  'main.js',
+  'events.js',
+  'renderer.js',
+  'preload.js',
+  'pointer-target.js', // 点击穿透的兜底判定（hit-zone 补丁改这里）
+];
 
 /** 语法校验：产物必须是合法 JS。返回不过的文件名数组。 */
 function syntaxCheck(root) {
